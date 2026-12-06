@@ -1,0 +1,71 @@
+services:
+  opsagent:
+    build:
+      context: .
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.13-slim}
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      OPS_HOST: 0.0.0.0
+      OPS_TOKEN: ${OPS_TOKEN:-local-ops-token}
+      LAB_TOKEN: ${LAB_TOKEN:-local-lab-token}
+      DEMO_URL: http://demo-api:8001
+      DB_PATH: /app/data/incidents.db
+      AGENT_MODE: ${AGENT_MODE:-replay}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      FEISHU_ENABLED: ${FEISHU_ENABLED:-false}
+      FEISHU_WEBHOOK_URL: ${FEISHU_WEBHOOK_URL:-}
+      FEISHU_SIGN_SECRET: ${FEISHU_SIGN_SECRET:-}
+      FEISHU_SITE_NAME: ${FEISHU_SITE_NAME:-OpsAgent Lab}
+      FEISHU_REPEAT_SECONDS: ${FEISHU_REPEAT_SECONDS:-600}
+    volumes:
+      - incident-data:/app/data
+    depends_on:
+      demo-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health',timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+  demo-api:
+    build:
+      context: .
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.13-slim}
+    command: ["python", "-m", "opsagent.demo"]
+    ports:
+      - "127.0.0.1:8001:8001"
+    environment:
+      DEMO_HOST: 0.0.0.0
+      LAB_TOKEN: ${LAB_TOKEN:-local-lab-token}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health',timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+  prometheus:
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus:v3.2.1}
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro,Z
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro,Z
+    depends_on:
+      - demo-api
+  alertmanager:
+    image: ${ALERTMANAGER_IMAGE:-prom/alertmanager:v0.28.1}
+    ports:
+      - "127.0.0.1:9093:9093"
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro,Z
+      - ./monitoring/webhook-token:/etc/alertmanager/webhook-token:ro,Z
+    depends_on:
+      opsagent:
+        condition: service_healthy
+volumes:
+  incident-data:
+

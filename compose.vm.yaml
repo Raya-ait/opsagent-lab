@@ -1,0 +1,20 @@
+# Linux VM extension: docker compose -f compose.yaml -f compose.vm.yaml -p opsagent-lab up -d --build
+services:
+  opsagent:
+    environment:
+      HOST_AGENT_SOCKET: /host-agent/collector.sock
+      HOST_AGENT_TOKEN: ${HOST_AGENT_TOKEN:?Set HOST_AGENT_TOKEN before enabling the VM extension}
+      NGINX_URL: http://nginx-web:80
+    volumes:
+      - ./run:/host-agent:ro,Z
+  nginx-web:
+    image: ${NGINX_IMAGE:-nginx:1.28-alpine}
+    ports:
+      - "127.0.0.1:8081:80"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro,Z
+    healthcheck:
+      test: ["CMD", "nginx", "-t"]
+      interval: 5s
+      timeout: 3s
+      retries: 5

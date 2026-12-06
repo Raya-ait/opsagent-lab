@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpsAgent Lab</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,"Microsoft YaHei",sans-serif;background:#0c1423;color:#e5edf7}
+body{max-width:1180px;margin:36px auto;padding:0 22px}h1{font-size:30px;margin-bottom:8px}h2{font-size:18px}
+p{color:#a9bbd1;line-height:1.7}.bar,.panel{background:#152237;border:1px solid #2a3c55;border-radius:12px;padding:20px;margin:18px 0}
+.grid{display:grid;grid-template-columns:340px 1fr;gap:20px}button,input{font:inherit;border:1px solid #3c5878;border-radius:6px;padding:10px 12px;margin:4px;background:#203650;color:#fff}
+button{cursor:pointer}button:hover{background:#2d5377}button:disabled{opacity:.45;cursor:wait}input{width:210px;box-sizing:border-box;max-width:100%}.primary{background:#146e66}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 Consolas,monospace;color:#c3d7ed}.item{display:block;width:100%;text-align:left;margin:10px 0;font-size:13px}
+.muted{font-size:13px;color:#99adc7}#notice{min-height:24px;color:#80d4c4}.tag{display:inline-block;background:#23405b;border-radius:20px;padding:4px 12px;font-size:13px}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px;margin:16px 0}.metric{background:#0d1b2d;border-radius:8px;padding:14px}.metric strong{display:block;font-size:23px;margin:6px 0}.metric small{color:#99adc7}table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;border-bottom:1px solid #2a3c55;padding:10px 6px}#host-state,#nginx-state{color:#80d4c4}
+@media(max-width:800px){.grid{grid-template-columns:1fr}}
+</style>
+<h1>OpsAgent Lab <span class="tag" id="mode">正在连接</span></h1>
+<p>查看虚拟机资源与服务状态，收集证据，人工确认预案并验证恢复。</p>
+<div class="bar">
+<label>操作令牌 <input id="token" type="password" autocomplete="off" placeholder="默认 local-ops-token"></label>
+<p class="muted">离线模式采用固定规则；启用 llm 模式后才会调用真实模型。</p>
+<div id="notice" aria-live="polite"></div>
+</div>
+<section class="panel">
+<h2>虚拟机实时状态 <span class="tag" id="host-state">正在读取</span></h2>
+<p class="muted" id="host-source">主机数据由虚拟机中的采集进程读取，每 5 秒刷新。</p>
+<div class="metrics" id="host-metrics"></div>
+<h2>项目容器</h2><div id="containers">等待采集</div>
+<h2>Nginx 真实服务 <span class="tag" id="nginx-state">正在读取</span></h2>
+<p class="muted">停止实验会实际停止本项目的 Nginx 容器。查看诊断证据后，可确认启动预案。</p>
+<button id="nginx-stop" disabled>① 停止项目 Nginx（实验）</button>
+<button id="nginx-detect" class="primary" disabled>② 排查 Nginx</button>
+<button id="nginx-start" disabled>手动启动 Nginx</button>
+</section>
+<div class="bar">
+<h2>应用故障演示</h2>
+<div style="margin-top:12px">
+<button data-fault="errors">① 注入 HTTP 503</button><button data-fault="latency">① 注入延迟</button>
+<button data-fault="not_found">① 注入业务 HTTP 404</button>
+<button class="primary" id="detect">② 采样并触发诊断</button><button data-fault="none">实验复位</button>
+</div>
+</div>
+<section class="panel">
+<h2>飞书监控通知 <span class="tag" id="feishu-state">正在读取</span></h2>
+<p class="muted" id="feishu-hint">Webhook 和签名密钥保存在服务端配置，通知记录每 5 秒刷新。</p>
+<button id="feishu-test" disabled>发送一条飞书测试消息</button>
+<div id="feishu-deliveries"></div>
+</section>
+<div class="grid">
+<section class="panel"><h2>事件列表</h2><div id="incidents">暂无事件</div></section>
+<section class="panel"><h2 id="title">诊断与执行记录</h2><div id="actions"></div><div id="detail">选择左侧事件，查看诊断、证据与审计时间线。</div></section>
+</div>
+<script>
+let selected=null,busy=false,refreshing=false;
+const byId=id=>document.getElementById(id);
+async function api(path,body){
+ const options=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+(byId('token').value||'local-ops-token')},body:JSON.stringify(body)};
+ const r=await fetch(path,options),data=await r.json();if(!r.ok)throw new Error(data.error||r.status);return data;
+}
+function addText(parent,tag,value){const e=document.createElement(tag);e.textContent=value;parent.append(e);return e;}
+async function act(fn){if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);byId('notice').textContent='正在执行，请稍候…';try{const message=await fn();byId('notice').textContent=typeof message==='string'?message:'操作完成';}catch(e){byId('notice').textContent='操作失败：'+e.message;}finally{busy=false;await refresh();}}
+document.querySelectorAll('[data-fault]').forEach(b=>b.onclick=()=>act(async()=>{await api('/api/lab/fault',{mode:b.dataset.fault});}));
+byId('detect').onclick=()=>act(async()=>{const r=await api('/api/lab/detect',{});if(r.healthy)return '采样正常，无需创建事件';selected=r.incident_id;});
+byId('nginx-stop').onclick=()=>act(()=>api('/api/lab/nginx/stop',{}));
+byId('nginx-start').onclick=()=>act(()=>api('/api/lab/nginx/start',{}));
+byId('nginx-detect').onclick=()=>act(async()=>{const r=await api('/api/nginx/detect',{});if(r.healthy)return 'Nginx HTTP 探测正常，无需创建事件';selected=r.incident_id;});
+byId('feishu-test').onclick=()=>act(async()=>{await api('/api/notifications/feishu/test',{});return '测试消息已排队，请查看下方送达状态。';});
+function showFeishu(data){
+ byId('feishu-state').textContent=!data.enabled?'未启用':data.active?'已启用':'配置待完善';
+ byId('feishu-test').disabled=busy||!data.active;
+ byId('feishu-hint').textContent=data.config_error||(!data.active?'在虚拟机 .env 配置并启用飞书机器人后，可从这里发送测试消息。':`签名${data.signing_enabled?'已配置':'未配置'} · 持续告警每 ${data.repeat_seconds} 秒最多提醒一次 · “监控恢复”以 Prometheus 状态为准`);
+ const panel=byId('feishu-deliveries');panel.replaceChildren();
+ if(!data.recent.length){addText(panel,'p','暂无通知记录');return;}
+ const names={PENDING:'等待发送',SENDING:'发送中',RETRY:'等待重试',SENT:'已送达',FAILED:'发送失败',SUPERSEDED:'已取消'};
+ const table=addText(panel,'table',''),header=addText(table,'tr','');for(const name of ['通知','状态','尝试','错误/操作'])addText(header,'th',name);
+ for(const item of data.recent){const row=addText(table,'tr','');addText(row,'td',item.title);addText(row,'td',names[item.status]||item.status);addText(row,'td',String(item.attempts));const cell=addText(row,'td',item.last_error||'');if(item.status==='FAILED'){const button=addText(cell,'button','重试');button.disabled=busy||!data.active;button.onclick=()=>act(()=>api('/api/notifications/feishu/retry',{id:item.id}));}}
+}
+function showHost(host,nginx){
+ const cards=byId('host-metrics'),containers=byId('containers');cards.replaceChildren();containers.replaceChildren();
+ byId('host-state').textContent=!host.enabled?'未配置采集':host.available?'已连接':'采集暂不可用';
+ for(const id of ['nginx-stop','nginx-start','nginx-detect'])byId(id).disabled=busy||!nginx.available;
+ if(host.available){const h=host.host;byId('host-source').textContent=`Linux 虚拟机 ${h.hostname} · 采样时间 ${new Date(h.sampled_at).toLocaleTimeString()} · 每 5 秒刷新`;
+  const gi=b=>(b/1073741824).toFixed(1)+' GiB';
+  const values=[['CPU 使用率',h.cpu.usage_percent===null?'采样中':h.cpu.usage_percent+'%',h.cpu.logical_cores+' 个逻辑核'],['内存使用率',h.memory.used_percent+'%','可用 '+gi(h.memory.available_bytes)],['根分区使用率',h.disk.used_percent+'%','可用 '+gi(h.disk.free_bytes)],['运行时间',(h.uptime_seconds/3600).toFixed(1)+' 小时','采集来源：虚拟机宿主系统']];
+  for(const [label,value,hint] of values){const c=addText(cards,'div','');c.className='metric';addText(c,'span',label);addText(c,'strong',value);addText(c,'small',hint);}
+  if(host.containers_available){const t=addText(containers,'table',''),head=addText(t,'tr','');for(const title of ['服务','状态','退出码','OOM'])addText(head,'th',title);for(const c of host.containers){const row=addText(t,'tr','');for(const value of [c.service,c.status,c.exit_code,c.oom_killed?'是':'否'])addText(row,'td',String(value));}}
+  else addText(containers,'p','主机指标可用，容器状态采集暂不可用。');
+ }else{byId('host-source').textContent=host.enabled?'无法连接主机采集进程，请查看部署说明。':'此运行环境尚未启用虚拟机采集扩展。';addText(containers,'p','暂无主机容器数据');}
+ const c=nginx.container||{};byId('nginx-state').textContent=!nginx.enabled?'未接入':!nginx.available?'采集不可用':!nginx.exists?'未创建容器':(c.running?'容器运行':'容器停止')+' · HTTP '+(nginx.http.up?'正常':'失败');
+}
+async function refresh(){
+ if(refreshing)return;refreshing=true;
+ try{
+  const status=await api('/api/status');byId('mode').textContent=status.mode==='llm'?'LLM Agent · 真实模型':'离线规则基线';
+  showFeishu(await api('/api/notifications/feishu'));
+  const [host,nginx]=status.host_enabled?await Promise.all([api('/api/host'),api('/api/nginx')]):[{enabled:false,available:false},{enabled:false,available:false}];showHost(host,nginx);
+  const data=await api('/api/incidents'),list=byId('incidents');list.replaceChildren();
+  if(!data.incidents.length)addText(list,'p','暂无事件');
+  for(const item of data.incidents){const b=addText(list,'button',`${item.alertname}\n${item.status} · ${item.id}`);b.className='item';b.disabled=busy;b.onclick=()=>{selected=item.id;refresh();};}
+  if(!selected&&data.incidents.length)selected=data.incidents[0].id;
+  if(selected){const d=await api('/api/incidents/'+selected),detail=byId('detail'),actions=byId('actions');detail.replaceChildren();actions.replaceChildren();byId('title').textContent=d.alertname+' · '+d.status;
+   if(d.status==='AWAITING_APPROVAL'){const label=d.diagnosis?.recommended_action==='start_nginx'?'③ 确认启动 Nginx 并验证':'③ 确认清除注入故障并验证';const b=addText(actions,'button',label);b.disabled=busy;b.onclick=()=>act(()=>api('/api/incidents/'+selected+'/approve',{}));}
+   if(['AWAITING_APPROVAL','NEEDS_REVIEW','VERIFY_FAILED'].includes(d.status)){const b=addText(actions,'button','重新取证诊断');b.disabled=busy;b.onclick=()=>act(()=>api('/api/incidents/'+selected+'/investigate',{}));const v=addText(actions,'button','人工处理后验证关闭');v.disabled=busy;v.onclick=()=>act(()=>api('/api/incidents/'+selected+'/verify',{}));}
+   for(const [label,value] of [['诊断结论',d.diagnosis],['工具证据',d.evidence],['恢复验证',d.verification],['审计时间线',d.events]]){addText(detail,'h2',label);addText(detail,'pre',value?JSON.stringify(value,null,2):'等待生成');}
+  }
+  document.querySelectorAll('[data-fault],#detect').forEach(b=>b.disabled=busy);
+ }catch(e){byId('notice').textContent='连接失败：'+e.message;}finally{refreshing=false;}
+}
+refresh();setInterval(()=>{if(!busy)refresh();},5000);
+</script>
+</html>
+

@@ -1,0 +1,56 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 5s
+tests:
+  - name: 404 high fraction and sufficient traffic fires after hold duration
+    interval: 5s
+    input_series:
+      - series: 'demo_requests_total{service="demo-api"}'
+        values: 0+10x20
+      - series: 'demo_http_responses_total{service="demo-api",status="404"}'
+        values: 0+5x20
+    alert_rule_test:
+      - eval_time: 5s
+        alertname: DemoHighNotFoundRate
+        exp_alerts: []
+      - eval_time: 60s
+        alertname: DemoHighNotFoundRate
+        exp_alerts:
+          - exp_labels:
+              service: demo-api
+              severity: warning
+            exp_annotations:
+              summary: Demo API business HTTP 404 fraction exceeds 20 percent with at least 20 requests per 30 seconds
+  - name: low traffic is suppressed despite all responses being 404
+    interval: 5s
+    input_series:
+      - series: 'demo_requests_total{service="demo-api"}'
+        values: 0+1x20
+      - series: 'demo_http_responses_total{service="demo-api",status="404"}'
+        values: 0+1x20
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: DemoHighNotFoundRate
+        exp_alerts: []
+  - name: exactly twenty percent does not exceed the threshold
+    interval: 5s
+    input_series:
+      - series: 'demo_requests_total{service="demo-api"}'
+        values: 0+10x20
+      - series: 'demo_http_responses_total{service="demo-api",status="404"}'
+        values: 0+2x20
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: DemoHighNotFoundRate
+        exp_alerts: []
+  - name: no traffic does not fire
+    interval: 5s
+    input_series:
+      - series: 'demo_requests_total{service="demo-api"}'
+        values: 0+0x20
+      - series: 'demo_http_responses_total{service="demo-api",status="404"}'
+        values: 0+0x20
+    alert_rule_test:
+      - eval_time: 60s
+        alertname: DemoHighNotFoundRate
+        exp_alerts: []

@@ -1,0 +1,81 @@
+groups:
+  - name: demo-api
+    rules:
+      - alert: DemoHighErrorRate
+        expr: sum(rate(demo_errors_total[30s])) / clamp_min(sum(rate(demo_requests_total[30s])), 0.001) > 0.2
+        for: 10s
+        labels:
+          service: demo-api
+          severity: warning
+        annotations:
+          summary: Demo API HTTP 5xx rate exceeds 20 percent
+      - alert: DemoHighLatency
+        expr: sum(rate(demo_request_duration_seconds_sum[30s])) / clamp_min(sum(rate(demo_request_duration_seconds_count[30s])), 0.001) > 0.6
+        for: 10s
+        labels:
+          service: demo-api
+          severity: warning
+        annotations:
+          summary: Demo API mean latency exceeds 600 ms
+      - alert: DemoHighNotFoundRate
+        expr: |
+          (
+            sum(rate(demo_http_responses_total{service="demo-api",status="404"}[30s]))
+            / clamp_min(sum(rate(demo_requests_total{service="demo-api"}[30s])), 0.001)
+            > 0.2
+          )
+          and
+          (sum(increase(demo_requests_total{service="demo-api"}[30s])) >= 20)
+        for: 10s
+        labels:
+          service: demo-api
+          severity: warning
+        annotations:
+          summary: Demo API business HTTP 404 fraction exceeds 20 percent with at least 20 requests per 30 seconds
+      - alert: DemoUnreachable
+        expr: up{job="demo-api"} == 0
+        for: 10s
+        labels:
+          service: demo-api
+          severity: critical
+  - name: vm-host
+    rules:
+      - alert: HostHighCPU
+        expr: ops_host_cpu_percent > 80
+        for: 60s
+        labels:
+          service: vm-host
+          severity: warning
+      - alert: HostHighMemory
+        expr: ops_host_memory_used_percent > 90
+        for: 60s
+        labels:
+          service: vm-host
+          severity: warning
+      - alert: HostDiskAlmostFull
+        expr: ops_host_disk_used_percent > 85
+        for: 60s
+        labels:
+          service: vm-host
+          severity: warning
+      - alert: HostCollectorDown
+        expr: ops_host_collection_success == 0 and ops_host_collector_enabled == 1
+        for: 30s
+        labels:
+          service: vm-host
+          severity: warning
+  - name: nginx-web
+    rules:
+      - alert: NginxStopped
+        expr: ops_nginx_running == 0 and ops_host_collection_success == 1
+        for: 10s
+        labels:
+          service: nginx-web
+          severity: critical
+      - alert: NginxHTTPDown
+        expr: ops_nginx_http_up == 0 and ops_nginx_running == 1
+        for: 10s
+        labels:
+          service: nginx-web
+          severity: critical
+

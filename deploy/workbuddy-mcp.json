@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "opsagent-lab": {
+      "type": "stdio",
+      "command": "D:/Python313/python.exe",
+      "args": [
+        "-X",
+        "utf8",
+        "D:/myproject/my-first-project/scripts/workbuddy_mcp.py"
+      ],
+      "env": {
+        "OPSAGENT_URL": "http://127.0.0.1:18000",
+        "OPS_TOKEN": "local-ops-token"
+      },
+      "timeout": 30000
+    }
+  }
+}

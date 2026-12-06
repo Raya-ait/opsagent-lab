@@ -1,0 +1,5 @@
+*
+!opsagent/
+!opsagent/**
+opsagent/**/__pycache__/
+

@@ -1,0 +1,20 @@
+[Unit]
+Description=OpsAgent Linux host collector and managed Nginx runbook
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=/root/opsagent-lab
+EnvironmentFile=/etc/opsagent-lab/host-agent.env
+ExecStart=/usr/bin/python3 -m opsagent.host_agent --socket /root/opsagent-lab/run/collector.sock --project opsagent-lab --gid 1000
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/root/opsagent-lab/run
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

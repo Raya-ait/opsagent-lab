@@ -1,0 +1,17 @@
+route:
+  receiver: opsagent
+  group_by: [alertname, service]
+  group_wait: 5s
+  group_interval: 10s
+  repeat_interval: 10m
+receivers:
+  - name: opsagent
+    webhook_configs:
+      - url: http://opsagent:8000/api/alerts
+        send_resolved: true
+        max_alerts: 20
+        http_config:
+          authorization:
+            type: Bearer
+            credentials_file: /etc/alertmanager/webhook-token
+

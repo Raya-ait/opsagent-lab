@@ -9,9 +9,13 @@ body{max-width:1180px;margin:36px auto;padding:0 22px}h1{font-size:30px;margin-b
 p{color:#a9bbd1;line-height:1.7}.bar,.panel{background:#152237;border:1px solid #2a3c55;border-radius:12px;padding:20px;margin:18px 0}
 .grid{display:grid;grid-template-columns:340px 1fr;gap:20px}button,input{font:inherit;border:1px solid #3c5878;border-radius:6px;padding:10px 12px;margin:4px;background:#203650;color:#fff}
 button{cursor:pointer}button:hover{background:#2d5377}button:disabled{opacity:.45;cursor:wait}input{width:210px;box-sizing:border-box;max-width:100%}.primary{background:#146e66}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 Consolas,monospace;color:#c3d7ed}.item{display:block;width:100%;text-align:left;margin:10px 0;font-size:13px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 Consolas,monospace;color:#c3d7ed}.item{display:block;width:100%;text-align:left;margin:10px 0;font-size:13px;white-space:pre-line;line-height:1.6}
 .muted{font-size:13px;color:#99adc7}#notice{min-height:24px;color:#80d4c4}.tag{display:inline-block;background:#23405b;border-radius:20px;padding:4px 12px;font-size:13px}
 .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px;margin:16px 0}.metric{background:#0d1b2d;border-radius:8px;padding:14px}.metric strong{display:block;font-size:23px;margin:6px 0}.metric small{color:#99adc7}table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;border-bottom:1px solid #2a3c55;padding:10px 6px}#host-state,#nginx-state{color:#80d4c4}
+details.more{margin-top:10px}details.more>summary{cursor:pointer;font-size:13px;color:#8fb4d9;padding:9px 0;user-select:none;list-style:none}
+details.more>summary::-webkit-details-marker{display:none}details.more>summary::before{content:"▸ ";display:inline-block;transition:transform .15s}
+details.more[open]>summary::before{content:"▾ "}details.more>summary:hover{color:#d7e6f7}details.more[open]>summary{border-bottom:1px solid #2a3c55;margin-bottom:6px}
+.now{color:#8fb4d9;font-size:12px}
 @media(max-width:800px){.grid{grid-template-columns:1fr}}
 </style>
 <h1>OpsAgent Lab <span class="tag" id="mode">正在连接</span></h1>
@@ -58,6 +62,7 @@ async function api(path,body){
  const r=await fetch(path,options),data=await r.json();if(!r.ok)throw new Error(data.error||r.status);return data;
 }
 function addText(parent,tag,value){const e=document.createElement(tag);e.textContent=value;parent.append(e);return e;}
+function fmtTime(iso){if(!iso)return '时间未知';const d=new Date(iso);if(isNaN(d.getTime()))return '时间未知';const p=n=>String(n).padStart(2,'0');return `${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;}
 async function act(fn){if(busy)return;busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);byId('notice').textContent='正在执行，请稍候…';try{const message=await fn();byId('notice').textContent=typeof message==='string'?message:'操作完成';}catch(e){byId('notice').textContent='操作失败：'+e.message;}finally{busy=false;await refresh();}}
 document.querySelectorAll('[data-fault]').forEach(b=>b.onclick=()=>act(async()=>{await api('/api/lab/fault',{mode:b.dataset.fault});}));
 byId('detect').onclick=()=>act(async()=>{const r=await api('/api/lab/detect',{});if(r.healthy)return '采样正常，无需创建事件';selected=r.incident_id;});
@@ -72,8 +77,13 @@ function showFeishu(data){
  const panel=byId('feishu-deliveries');panel.replaceChildren();
  if(!data.recent.length){addText(panel,'p','暂无通知记录');return;}
  const names={PENDING:'等待发送',SENDING:'发送中',RETRY:'等待重试',SENT:'已送达',FAILED:'发送失败',SUPERSEDED:'已取消'};
- const table=addText(panel,'table',''),header=addText(table,'tr','');for(const name of ['通知','状态','尝试','错误/操作'])addText(header,'th',name);
- for(const item of data.recent){const row=addText(table,'tr','');addText(row,'td',item.title);addText(row,'td',names[item.status]||item.status);addText(row,'td',String(item.attempts));const cell=addText(row,'td',item.last_error||'');if(item.status==='FAILED'){const button=addText(cell,'button','重试');button.disabled=busy||!data.active;button.onclick=()=>act(()=>api('/api/notifications/feishu/retry',{id:item.id}));}}
+ const renderRows=(parent,rows)=>{
+  const table=addText(parent,'table',''),header=addText(table,'tr','');
+  for(const name of ['触发时间','通知','状态','尝试','错误/操作'])addText(header,'th',name);
+  for(const item of rows){const row=addText(table,'tr','');const timeCell=addText(row,'td',fmtTime(item.created_at));timeCell.className='now';addText(row,'td',item.title);addText(row,'td',names[item.status]||item.status);addText(row,'td',String(item.attempts));const cell=addText(row,'td',item.last_error||'');if(item.status==='FAILED'){const button=addText(cell,'button','重试');button.disabled=busy||!data.active;button.onclick=()=>act(()=>api('/api/notifications/feishu/retry',{id:item.id}));}}
+ };
+ renderRows(panel,data.recent.slice(0,5));
+ if(data.recent.length>5){const box=addText(panel,'details','');box.className='more';addText(box,'summary',`展开更早的 ${data.recent.length-5} 条通知记录`);renderRows(box,data.recent.slice(5));}
 }
 function showHost(host,nginx){
  const cards=byId('host-metrics'),containers=byId('containers');cards.replaceChildren();containers.replaceChildren();
@@ -96,7 +106,9 @@ async function refresh(){
   const [host,nginx]=status.host_enabled?await Promise.all([api('/api/host'),api('/api/nginx')]):[{enabled:false,available:false},{enabled:false,available:false}];showHost(host,nginx);
   const data=await api('/api/incidents'),list=byId('incidents');list.replaceChildren();
   if(!data.incidents.length)addText(list,'p','暂无事件');
-  for(const item of data.incidents){const b=addText(list,'button',`${item.alertname}\n${item.status} · ${item.id}`);b.className='item';b.disabled=busy;b.onclick=()=>{selected=item.id;refresh();};}
+  const renderIncidents=(parent,rows)=>{for(const item of rows){const b=addText(parent,'button',`${item.alertname}\n${fmtTime(item.created_at)} · ${item.status} · ${item.id}`);b.className='item';b.disabled=busy;b.title=`创建 ${item.created_at||''}\n最近更新 ${item.updated_at||''}`;b.onclick=()=>{selected=item.id;refresh();};}};
+  renderIncidents(list,data.incidents.slice(0,5));
+  if(data.incidents.length>5){const older=data.incidents.slice(5),box=addText(list,'details','');box.className='more';addText(box,'summary',`展开更早的 ${older.length} 条事件`);renderIncidents(box,older);if(older.some(item=>item.id===selected))box.open=true;}
   if(!selected&&data.incidents.length)selected=data.incidents[0].id;
   if(selected){const d=await api('/api/incidents/'+selected),detail=byId('detail'),actions=byId('actions');detail.replaceChildren();actions.replaceChildren();byId('title').textContent=d.alertname+' · '+d.status;
    if(d.status==='AWAITING_APPROVAL'){const label=d.diagnosis?.recommended_action==='start_nginx'?'③ 确认启动 Nginx 并验证':'③ 确认清除注入故障并验证';const b=addText(actions,'button',label);b.disabled=busy;b.onclick=()=>act(()=>api('/api/incidents/'+selected+'/approve',{}));}

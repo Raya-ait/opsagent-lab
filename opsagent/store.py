@@ -2,6 +2,7 @@ import json
 import sqlite3
 import uuid
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .common import now
@@ -39,13 +40,40 @@ class Store:
         finally:
             db.close()
 
+    STALE_HOURS = 2
+
+    @staticmethod
+    def _is_stale(timestamp, hours=None):
+        """未关闭事件若超过 STALE_HOURS 没有任何进展，视为陈旧，允许重新触发。"""
+        if hours is None:
+            hours = Store.STALE_HOURS
+        try:
+            seen = datetime.fromisoformat(str(timestamp))
+        except (TypeError, ValueError):
+            return True
+        if seen.tzinfo is None:
+            seen = seen.replace(tzinfo=timezone.utc)
+        return datetime.now(timezone.utc) - seen > timedelta(hours=hours)
+
     def create(self, alertname, service, source):
         fingerprint = f"{service}:{alertname}"
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            existing = db.execute("SELECT id FROM incidents WHERE fingerprint=? AND status!='RESOLVED'",
-                                  (fingerprint,)).fetchone()
+            existing = db.execute(
+                "SELECT id, updated_at FROM incidents WHERE fingerprint=? AND status!='RESOLVED'",
+                (fingerprint,)).fetchone()
             if existing:
+                if self._is_stale(existing["updated_at"]):
+                    # 陈旧事件重新打开，交给上层重新诊断，避免真实故障被静默吞掉。
+                    db.execute("UPDATE incidents SET status='NEW', updated_at=? WHERE id=?",
+                               (now(), existing["id"]))
+                    self._event(db, existing["id"], "incident_reopened",
+                                {"reason": "stale", "hours": Store.STALE_HOURS, "source": source})
+                    return existing["id"], True
+                # 正常重复告警：合并，但必须留下审计痕迹并刷新活跃时间。
+                db.execute("UPDATE incidents SET updated_at=? WHERE id=?",
+                           (now(), existing["id"]))
+                self._event(db, existing["id"], "alert_repeated", {"source": source})
                 return existing["id"], False
             identifier = uuid.uuid4().hex[:12]
             timestamp = now()
